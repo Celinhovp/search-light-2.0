@@ -100,6 +100,10 @@ export const SettingsKeys = () => {
       default_value: false,
       widget_type: 'switch',
     },
+    'web-search-enabled': {
+      default_value: false,
+      widget_type: 'switch',
+    },
     'window-effect': {
       default_value: 0,
       widget_type: 'dropdown',

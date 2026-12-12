@@ -102,9 +102,21 @@
     </child>
     <child>
       <object class="AdwPreferencesGroup" id="providers-group">
-        <property name="visible">false</property>
+        <property name="visible">true</property>
         <property name="title" translatable="yes">Providers</property>
-        <property name="description" translatable="yes"/>
+        <property name="description" translatable="yes">Enable extra search providers.</property>
+        <child>
+          <object class="AdwActionRow">
+            <property name="title" translatable="yes">Web Search (Brave Search)</property>
+            <property name="subtitle" translatable="yes">Show Brave Search suggestions in results (opens in your default browser). Brave browser not required.</property>
+            <property name="activatable-widget">web-search-enabled</property>
+            <child>
+              <object class="GtkSwitch" id="web-search-enabled">
+                <property name="valign">center</property>
+              </object>
+            </child>
+          </object>
+        </child>
         <child>
           <object class="AdwActionRow">
             <property name="title" translatable="yes">Currency Conversion</property>

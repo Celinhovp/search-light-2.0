@@ -117,6 +117,11 @@
         <summary>Show currency converter</summary>
         <description></description>
     </key>
+    <key type="b" name="web-search-enabled">
+        <default>false</default>
+        <summary>Enable web search</summary>
+        <description>Enable Brave web search provider in results.</description>
+    </key>
     <key type="i" name="window-effect">
         <default>0</default>
         <summary>Window effect</summary>

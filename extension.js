@@ -39,6 +39,8 @@ import { BlurEffect } from './effects/blur_effect.js';
 import { schemaId, SettingsKeys } from './preferences/keys.js';
 import { KeyboardShortcuts } from './keybinding.js';
 
+import { WebSearchProvider } from './web_search_provider.js';
+
 import {
   Extension,
   gettext as _,
@@ -80,6 +82,13 @@ export default class SearchLightExt extends Extension {
           if (this._indicator) {
             this._indicator.visible = value;
           }
+          break;
+        case 'web-search-enabled':
+          if (this._webSearchProvider) {
+            this._webSearchProvider.setEnabled(value);
+          }
+          // Ensure provider is registered once, but don't churn remove/add.
+          this._ensureWebProviderRegistered();
           break;
         case 'background-color':
         case 'blur-background':
@@ -198,19 +207,11 @@ export default class SearchLightExt extends Extension {
 
     Main.overview.searchLight = this;
 
-    let appInfo = Gio.DesktopAppInfo.new_from_filename(
-      `${this.path}/apps/org.gnome.Calculator.desktop`,
-    );
+    this._webSearchProvider = new WebSearchProvider();
+    this._webSearchProvider.setEnabled(!!this.web_search_enabled);
+    // No onActivate UI hook: avoid touching Search Light UI during shell activation.
 
-    let _providers = [];
-
-    // deferred startup for providers
-    let idx = 0;
-    _providers.forEach((p) => {
-      this._loTimer.runOnce(() => {
-        p.initialize();
-      }, idx * 5000);
-    });
+    // (no built-in external providers to deferred-start)
 
     this._loTimer.runOnce(() => {
       this._createIndicator();
@@ -256,6 +257,10 @@ export default class SearchLightExt extends Extension {
 
     this._removeProviders();
     this._providers = null;
+    if (this._webSearchProvider && this._webSearchProvider.destroy) {
+      this._webSearchProvider.destroy();
+    }
+    this._webSearchProvider = null;
 
     if (this._background) {
       if (this._background.get_parent()) {
@@ -275,13 +280,15 @@ export default class SearchLightExt extends Extension {
     });
     let icon = new St.Icon({
       style_class: 'panel-status-indicator-icon',
-      gicon: new Gio.ThemedIcon({ name: 'search-symbolic' }),
+      icon_name: 'system-search-symbolic',
     });
     icon.style = 'margin-top: 6px !important; margin-bottom: 6px !important;';
     this._indicator.set_child(icon);
     this._indicator.connectObject(
-      'button-press-event',
-      this._toggle_search_light.bind(this),
+      'clicked',
+      () => {
+        this._toggle_search_light();
+      },
       this,
     );
     try {
@@ -354,36 +361,39 @@ export default class SearchLightExt extends Extension {
 
   _updatePanelIcon(disable) {}
 
-  _updateProviders() {
-    this._removeProviders();
-    this._providers = [];
+  _ensureWebProviderRegistered() {
+    const _search = Main.overview.searchController;
+    if (!_search || !_search.addProvider || !this._webSearchProvider) return;
 
-    let _search = Main.overview.searchController;
-    if (!_search) return;
+    if (this._webSearchProviderAdded) return;
 
-    // add providers here
-
-    if (_search.addProvider) {
-      this._providers.forEach((p) => {
-        _search.addProvider(p);
-      });
+    try {
+      _search.addProvider(this._webSearchProvider);
+      this._webSearchProviderAdded = true;
+      log('Search Light: web search provider registered');
+    } catch (err) {
+      log(`Search Light: failed to add provider: ${err}`);
     }
   }
 
+  _updateProviders() {
+    // Keep web provider registration stable to avoid GNOME 51 disposed-result issues.
+    if (this._webSearchProvider) {
+      this._webSearchProvider.setEnabled(!!this.web_search_enabled);
+    }
+    this._ensureWebProviderRegistered();
+  }
+
   _removeProviders() {
-    if (!this._providers) {
-      return;
+    const _search = Main.overview.searchController;
+    if (_search && _search.removeProvider && this._webSearchProvider && this._webSearchProviderAdded) {
+      try {
+        _search.removeProvider(this._webSearchProvider);
+      } catch (_e) {
+        // ignore
+      }
     }
-
-    let _search = Main.overview.searchController;
-    if (!_search) return;
-
-    if (_search.removeProvider) {
-      this._providers.forEach((p) => {
-        _search.removeProvider(p);
-      });
-    }
-
+    this._webSearchProviderAdded = false;
     this._providers = null;
   }
 
@@ -517,6 +527,16 @@ export default class SearchLightExt extends Extension {
       global.compositor.enable_unredirect();
     }
     // this._hidePopups();
+  }
+
+  hideImmediate() {
+    if (this._isDraggingIcon()) return;
+    try { this._release_ui(); } catch (_e) {}
+    try { this._remove_events(); } catch (_e) {}
+    this.mainContainer.opacity = 0;
+    this._visible = false;
+    this.mainContainer.hide();
+    try { global.compositor.enable_unredirect(); } catch (_e) {}
   }
 
   _isDraggingIcon() {
@@ -759,7 +779,7 @@ export default class SearchLightExt extends Extension {
     }
 
     if (this._search) {
-      this._removeProviders();
+      // Keep providers registered; toggling/removing during show/hide can break GNOME 51 search.
       this._search.hide();
       if (this._search.get_parent()) {
         this._search.get_parent().remove_child(this._search);
@@ -911,14 +931,34 @@ export default class SearchLightExt extends Extension {
 
   _toggle_search_light() {
     if (this._inOverview) return;
-    if (!this._visible) {
-      this.show();
-      if (this._entry) {
-        global.stage.set_key_focus(this._entry);
+    if (this._togglePending) return;
+    this._togglePending = true;
+
+    // Defer to avoid panel button/focus re-entrancy freezes on GNOME 51.
+    GLib.timeout_add(GLib.PRIORITY_DEFAULT, 30, () => {
+      try {
+        if (!this._visible) {
+          this.show();
+          GLib.timeout_add(GLib.PRIORITY_DEFAULT, 30, () => {
+            try {
+              if (this._search?._text?.get_parent()) {
+                this._search._text.get_parent().grab_key_focus();
+              } else if (this._entry) {
+                global.stage.set_key_focus(this._entry);
+              }
+            } catch (_e) {}
+            return GLib.SOURCE_REMOVE;
+          });
+        } else {
+          this.hide();
+        }
+      } catch (e) {
+        log(`Search Light: toggle failed: ${e}`);
+      } finally {
+        this._togglePending = false;
       }
-    } else {
-      global.stage.set_key_focus(null);
-    }
+      return GLib.SOURCE_REMOVE;
+    });
   }
 
   _add_events() {
@@ -994,48 +1034,52 @@ export default class SearchLightExt extends Extension {
 
   _onKeyFocusChanged(previous) {
     if (!this._entry) return;
-    let focus = global.stage.get_key_focus();
-    let appearFocused =
-      focus && (this._entry.contains(focus) || this._searchResults.contains(focus));
+    const focus = global.stage.get_key_focus();
+    if (!focus) return;
 
-    if (!appearFocused) {
-      // popups are not handled well.. hide immediately
-      if (
-        focus &&
-        focus.style_class &&
-        focus.style_class.includes('popup-menu')
-      ) {
-        this._lastPopup = focus;
-        this._hidePopups();
-      }
-
-      this.hide();
+    // Hide only when focus clearly moved outside the search light UI.
+    let appearFocused = false;
+    try {
+      appearFocused =
+        this.container.contains(focus) ||
+        (this._searchResults && this._searchResults.contains(focus)) ||
+        (this._search && this._search.contains && this._search.contains(focus));
+    } catch (_e) {
+      appearFocused = false;
     }
 
-    // hide window immediately when activated
-    if (focus && focus.activate) {
-      if (!focus._activate) {
-        focus._activate = focus.activate;
-        focus.activate = () => {
-          this.mainContainer.opacity = 0;
-          focus._activate();
-        };
+    if (appearFocused) return;
+
+    // Ignore popup menus transiently; hiding them here can cause re-entrancy.
+    try {
+      if (focus.style_class && focus.style_class.includes('popup-menu')) {
+        return;
       }
+    } catch (_e) {}
+
+    if (this._visible) {
+      // Defer hide to avoid focus-change re-entrancy on GNOME 51.
+      GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+        if (this._visible) {
+          try { this.hide(); } catch (_e) {}
+        }
+        return GLib.SOURCE_REMOVE;
+      });
     }
   }
 
   _onKeyPressed(obj, evt) {
-    if (!this._entry) return;
-    let focus = global.stage.get_key_focus();
-    if (!focus || !this._entry.contains(focus)) {
+    if (!this._entry) return Clutter.EVENT_PROPAGATE;
+
+    try {
       if (evt.get_key_symbol() === Clutter.KEY_Escape) {
         this.hide();
         return Clutter.EVENT_STOP;
       }
-      this._search._text.get_parent().grab_key_focus();
-    }
+    } catch (_e) {}
 
-    return Clutter.EVENT_STOP;
+    // Do not steal key events globally; let Shell/search handle them.
+    return Clutter.EVENT_PROPAGATE;
   }
 
   _onFullScreen() {
