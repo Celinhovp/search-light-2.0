@@ -20,6 +20,7 @@ This is a Gnome Shell extension that takes the apps search widget out of Overvie
 
 ### Notice
 
+* GNOME 51 supported (this fork)
 * Gnome 48 ready for testing
 * Gnome 47 and prior will now be numer gnome-47 branch
 * Gnome 46 port is ready for testing
@@ -29,6 +30,7 @@ This is a Gnome Shell extension that takes the apps search widget out of Overvie
 ### Features
 
 * Popup search box
+* Web search with Brave Search suggestions (optional, can be enabled/disabled in settings)
 * Colors, background, borders customization
 * Blurred background
 * Multi-monitor support
@@ -37,16 +39,22 @@ This is a Gnome Shell extension that takes the apps search widget out of Overvie
 
 Blurred background feature requires **imagemagick** to be installed in the system which will generate the blurred image.
 
+## Web search (Brave Search)
+
+This fork adds an optional web search provider that shows Brave Search suggestions/results in Search Light.
+It opens searches in your system default browser (Brave browser is not required).
+You can enable/disable it in the extension preferences under **Providers**.
+
 ### Installation
 
 Manual Installation: 
 - Clone this repo
 ```bash
-$ git clone https://github.com/icedman/search-light
+$ git clone https://github.com/Celinhovp/search-light-2.0
 ```
 - Use the `Makefile` to build and install
 ```bash 
-$ cd search-light
+$ cd search-light-2.0
 $ make
 ```
 
