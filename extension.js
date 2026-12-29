@@ -965,8 +965,8 @@ export default class SearchLightExt extends Extension {
     global.stage.connectObject(
       'notify::key-focus',
       this._onKeyFocusChanged.bind(this),
-      'key-press-event',
-      this._onKeyPressed.bind(this),
+      'captured-event',
+      this._onCapturedEvent.bind(this),
       this,
     );
 
@@ -1066,6 +1066,32 @@ export default class SearchLightExt extends Extension {
         return GLib.SOURCE_REMOVE;
       });
     }
+  }
+
+  _onCapturedEvent(stage, event) {
+    if (!this._visible || !this._entry)
+      return Clutter.EVENT_PROPAGATE;
+
+    const type = event.type();
+    if (type === Clutter.EventType.KEY_PRESS)
+      return this._onKeyPressed(stage, event);
+
+    if (type === Clutter.EventType.BUTTON_PRESS ||
+        type === Clutter.EventType.TOUCH_BEGIN) {
+      const source = event.get_source();
+      if (source && source !== this.container &&
+          !this.container.contains(source)) {
+        GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+          if (this._visible && this._entry) {
+            try { this.hide(); } catch (e) {
+              log(`Search Light: hide failed: ${e}`);
+            }
+          }
+          return GLib.SOURCE_REMOVE;
+        });
+      }
+    }
+    return Clutter.EVENT_PROPAGATE;
   }
 
   _onKeyPressed(obj, evt) {
